@@ -1,0 +1,19 @@
+{
+  "name": "rea-remake-api",
+  "version": "0.1.0",
+  "description": "REA remake API dev server — REST analysis endpoints, OpenAI-compatible LM Studio proxy, and an MCP streamable-HTTP endpoint on port 7310.",
+  "type": "module",
+  "license": "MIT",
+  "dependencies": {
+    "rea-remake-anything": "file:../rea-remake-anything"
+  },
+  "files": ["src"],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node src/server.js --port 7399 --health-check"
+  },
+  "keywords": ["reverse-engineering", "api", "dev-server", "openai-compatible", "mcp", "rea"]
+}
