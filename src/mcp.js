@@ -76,10 +76,23 @@ async function callTool(name, args) {
     case "rea_detect": return { content: [{ type: "text", text: JSON.stringify(detect(await readFile(args.path), args.path), null, 2) }] };
     case "rea_list_models": {
       try {
-        const data = await fetch("http://127.0.0.1:1234/v1/models", { signal: AbortSignal.timeout(8000) }).then((r) => r.json());
-        return { content: [{ type: "text", text: JSON.stringify(data, null, 2) }] };
+        const [lms, ollama] = await Promise.all([
+          fetch("http://127.0.0.1:1234/v1/models", { signal: AbortSignal.timeout(8000) }).then((r) => r.json()).catch(() => null),
+          fetch("http://127.0.0.1:11434/api/tags", { signal: AbortSignal.timeout(8000) }).then((r) => r.json()).catch(() => null),
+        ]);
+        return {
+          content: [{
+            type: "text",
+            text: JSON.stringify({
+              lmStudioUp: lms != null,
+              lmStudioModels: lms?.data ?? [],
+              ollamaUp: ollama != null,
+              ollamaModels: ollama?.models ?? [],
+            }, null, 2),
+          }],
+        };
       } catch (error) {
-        return { content: [{ type: "text", text: JSON.stringify({ lmStudioUp: false, reason: String(error?.message ?? error) }, null, 2) }], isError: false };
+        return { content: [{ type: "text", text: JSON.stringify({ error: String(error?.message ?? error) }, null, 2) }], isError: false };
       }
     }
     default: throw new Error(`unknown tool: ${name}`);

@@ -21,9 +21,9 @@ The DSH startup task (`scripts/start-studio-stack.ps1`) starts it automatically 
 - `GET /health` → `{ ok: true, version, uptimeSec }`.
 - `POST /analyze` body `{ "target": "C:\\path\\file" }` → full engine report (same shape as CLI `rea analyze`).
 - `POST /detect` / `POST /strings` / `POST /secrets` / `POST /entropy` — single-analyzer endpoints, same `{ target }` body.
-- `GET /models` → proxies LM Studio `GET http://127.0.0.1:1234/api/v0/models` (empty list while LM Studio is offline).
-- `GET /v1/models` → OpenAI-compatible model list from LM Studio.
-- `POST /v1/chat/completions` → OpenAI-compatible chat proxy to LM Studio (`messages`, `model`, `temperature`, `max_tokens`, `stream: false` supported; streamed responses are forwarded as SSE when `stream: true`).
+- `GET /models` → LM Studio models plus every Ollama model (`http://127.0.0.1:11434/api/tags`), with `lmStudioUp` / `ollamaUp` flags.
+- `GET /v1/models` → OpenAI-compatible merged list: LM Studio models first, then Ollama tags.
+- `POST /v1/chat/completions` → OpenAI-compatible chat; models LM Studio serves route to LM Studio, **every other model routes to Ollama** automatically (`stream: true` forwarded as SSE; the response carries `backend: "lmstudio" | "ollama"`).
 - `POST /mcp` → MCP streamable-HTTP endpoint (JSON-RPC, session-aware); DSH connects to it as the `rea-api` MCP server.
 
 ## Conventions

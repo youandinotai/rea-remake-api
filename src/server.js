@@ -7,6 +7,7 @@ import { readFile } from "node:fs/promises";
 import { handleMcpRequest } from "./mcp.js";
 
 const LM_STUDIO = process.env.REA_LMSTUDIO_URL ?? "http://127.0.0.1:1234";
+const OLLAMA = process.env.REA_OLLAMA_URL ?? "http://127.0.0.1:11434";
 const MAX_BODY = 1024 * 1024;
 const startedAt = Date.now();
 
@@ -55,6 +56,26 @@ async function lmStudioJson(path) {
   }
 }
 
+async function ollamaTags() {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const response = await fetch(`${OLLAMA}/api/tags`, { signal: controller.signal });
+    if (!response.ok) throw new Error(`Ollama responded ${response.status}`);
+    const json = await response.json();
+    return { ok: true, models: json.models ?? [] };
+  } catch (error) {
+    return { ok: false, models: [], reason: String(error?.message ?? error) };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function lmStudioIds() {
+  const { json, ok } = await lmStudioJson("/v1/models");
+  return new Set(ok ? (json?.data ?? []).map((m) => m.id) : []);
+}
+
 async function engineEndpoint(kind, body) {
   const target = body?.target;
   if (typeof target !== "string" || target.length === 0) {
@@ -93,25 +114,49 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === "GET" && url.pathname === "/models") {
-      const { json, ok, reason } = await lmStudioJson("/api/v0/models");
-      return sendJson(res, 200, { lmStudioUp: ok, reason: ok ? undefined : reason, models: json?.data ?? [] });
+      const lms = await lmStudioJson("/api/v0/models");
+      const ollama = await ollamaTags();
+      return sendJson(res, 200, {
+        lmStudioUp: lms.ok,
+        lmStudioReason: lms.ok ? undefined : lms.reason,
+        models: lms.json?.data ?? [],
+        ollamaUp: ollama.ok,
+        ollamaReason: ollama.ok ? undefined : ollama.reason,
+        ollamaModels: ollama.models,
+      });
     }
 
     if (req.method === "GET" && url.pathname === "/v1/models") {
-      const { json, ok, reason } = await lmStudioJson("/v1/models");
-      return sendJson(res, ok ? 200 : 502, { lmStudioUp: ok, reason: ok ? undefined : reason, ...(json ?? {}) });
+      const lms = await lmStudioJson("/v1/models");
+      const ollama = await ollamaTags();
+      const data = [
+        ...(lms.ok ? lms.json?.data ?? [] : []),
+        ...ollama.models.map((m) => ({ id: m.name, object: "model", owned_by: "ollama" })),
+      ];
+      return sendJson(res, 200, {
+        object: "list",
+        data,
+        lmStudioUp: lms.ok,
+        lmStudioReason: lms.ok ? undefined : lms.reason,
+        ollamaUp: ollama.ok,
+        ollamaReason: ollama.ok ? undefined : ollama.reason,
+      });
     }
 
     if (req.method === "POST" && url.pathname === "/v1/chat/completions") {
       const body = await readJsonBody(req);
-      const upstream = await fetch(`${LM_STUDIO}/v1/chat/completions`, {
+      const lmsIds = await lmStudioIds();
+      // Models LM Studio serves go to LM Studio; every other known model goes to Ollama.
+      const useOllama = typeof body.model === "string" && !lmsIds.has(body.model);
+      const base = useOllama ? OLLAMA : LM_STUDIO;
+      const upstream = await fetch(`${base}/v1/chat/completions`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body),
       });
       if (!upstream.ok) {
         const text = await upstream.text();
-        return sendError(res, upstream.status, "lmstudio-error", text.slice(0, 2000));
+        return sendError(res, upstream.status, useOllama ? "ollama-error" : "lmstudio-error", text.slice(0, 2000));
       }
       if (body.stream) {
         res.writeHead(upstream.status, { "content-type": "text/event-stream", "cache-control": "no-cache", "connection": "keep-alive" });
@@ -119,7 +164,7 @@ const server = http.createServer(async (req, res) => {
         return res.end();
       }
       const json = await upstream.json();
-      return sendJson(res, 200, json);
+      return sendJson(res, 200, { ...json, backend: useOllama ? "ollama" : "lmstudio" });
     }
 
     if (req.method === "POST" && url.pathname === "/mcp") {
